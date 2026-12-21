@@ -305,22 +305,46 @@ export default class Openbar extends Extension {
     // Add/Remove openmenu class to Notifications and Media message lists
     // as well as to any other lists added by other extensions
     applySectionStyles(list, add) {
+        if(!list)
+            return;
+
         list.get_children().forEach((section, idx) => {
-            let msgList = section._list;
-            if(add && !this.msgListIds[idx]) {
-                this.msgListIds[idx] = msgList?.connect(this.addedSignal, (container, actor) => {
-                    this.applyMenuClass(actor.child, add);
+            if(section._list) {
+                let msgList = section._list;
+                if(add && !this.msgListIds[idx]) {
+                    this.msgListIds[idx] = msgList.connect(this.addedSignal, (container, actor) => {
+                        this.applyMenuClass(actor.child, add);
+                    });
+                    this.msgLists[idx] = msgList;
+                }
+                else if(!add && this.msgListIds[idx]) {
+                    msgList.disconnect(this.msgListIds[idx]);
+                    this.msgListIds[idx] = null;
+                    this.msgLists[idx] = null;
+                }
+                msgList.get_children().forEach(msg => {
+                    this.applyMenuClass(msg.child, add);
                 });
-                this.msgLists[idx] = msgList;
+                return;
             }
-            else if(!add && this.msgListIds[idx]) {
-                msgList?.disconnect(this.msgListIds[idx]);
-                this.msgListIds[idx] = null;
-                this.msgLists[idx] = null;
+
+            // GNOME 48+: MessageView contains St.Bin items wrapping MediaMessage or NotificationMessageGroup
+            const child = section.child ?? section;
+            if(child.has_style_class_name?.('message-notification-group')) {
+                this.applyMenuClass(child, add);
+                this._connections?.disconnect(child, this.addedSignal);
+                if(add && this._connections) {
+                    this._connections.connect(child, this.addedSignal, (_group, groupChild) => {
+                        this.applyMenuClass(groupChild.child ?? groupChild, true);
+                    });
+                }
+                child.get_children().forEach(groupChild => {
+                    this.applyMenuClass(groupChild.child ?? groupChild, add);
+                });
             }
-            msgList?.get_children().forEach(msg => {
-                this.applyMenuClass(msg.child, add);
-            });
+            else if(section.child) {
+                this.applyMenuClass(section.child, add);
+            }
         });
     }
 
@@ -363,40 +387,43 @@ export default class Openbar extends Extension {
                     //           Calendar Grid, Events, World Clock, Weather
                     if(btn.child.constructor.name === 'DateMenuButton') {
                         const bin = btn.child.menu.box.get_child_at_index(0); // CalendarArea
-                        const hbox = bin.get_child_at_index(0); // hbox with left and right sections
+                        const hbox = bin?.get_child_at_index(0); // hbox with left and right sections
+                        if(!hbox)
+                            continue;
 
                         const msgList = hbox.get_child_at_index(0); // Left Pane/Section with notifications etc
                         this.applyMenuClass(msgList, add);
-                        const placeholder = msgList.get_child_at_index(0); // placeholder for 'No Notifications'
+                        const placeholder = msgList?.get_child_at_index(0); // placeholder for 'No Notifications'
                         this.applyMenuClass(placeholder, add);
-                        const msgbox = msgList.get_child_at_index(1);
-                        const msgScroll = msgbox.get_child_at_index(0);
-                        const sectionList = msgScroll.child;
-                        if(add) {
-                            this._connections.connect(sectionList, this.addedSignal, (container, actor) => {
-                                // console.log('section added: ', actor.constructor.name);
-                                this.applySectionStyles(sectionList, add);
-                            });
-                        }
-                        else
+                        const msgbox = msgList?.get_child_at_index(1);
+                        const msgScroll = msgbox?.get_child_at_index(0);
+                        const sectionList = msgScroll?.child;
+                        if(sectionList) {
                             this._connections?.disconnect(sectionList, this.addedSignal);
-                        this.applySectionStyles(sectionList, add);
+                            if(add && this._connections) {
+                                this._connections.connect(sectionList, this.addedSignal, () => {
+                                    this.applySectionStyles(sectionList, add);
+                                });
+                            }
+                            this.applySectionStyles(sectionList, add);
+                        }
 
-                        const msgHbox = msgbox.get_child_at_index(1); // hbox at botton for dnd and clear buttons
+                        const msgHbox = msgbox?.get_child_at_index(1); // hbox at bottom for dnd and clear buttons
+                        let clearBtn = msgList?._clearButton ?? null;
                         if(this.gnomeVersion < 49) {
-                            const dndBtn = msgHbox.get_child_at_index(1);
+                            const dndBtn = msgHbox?.get_child_at_index(1);
                             this.applyMenuClass(dndBtn, add);
-                            const toggleSwitch = dndBtn.get_child_at_index(0);
+                            const toggleSwitch = dndBtn?.get_child_at_index(0);
                             this.applyMenuClass(toggleSwitch, add);
-                            const clearBtn = msgHbox.get_child_at_index(2);
+                            clearBtn = clearBtn ?? msgHbox?.get_child_at_index(2);
                         }
                         else {
-                            const clearBtn = msgHbox.get_child_at_index(1);
+                            clearBtn = clearBtn ?? msgHbox?.get_child_at_index(1) ?? msgHbox?.get_child_at_index(0);
                         }
                         this.applyMenuClass(clearBtn, add);
 
                         const vbox = hbox.get_child_at_index(1); // Right Pane/Section vbox for calendar etc
-                        vbox.get_children().forEach(item => {
+                        vbox?.get_children().forEach(item => {
                             this.applyMenuClass(item, add);
                             item.get_children().forEach(child => {
                                 this.applyMenuClass(child, add);
@@ -819,6 +846,8 @@ export default class Openbar extends Extension {
 
     setPanelBoxPosition(position, height, margin, setBottomMargin, bottomMargin, borderWidth, bartype) {
         let panelMonitor = this.getPanelMonitor()[0];
+        if(!panelMonitor)
+            return;
         let panelBox = Main.layoutManager.panelBox;
         if(position == 'Top') {
             let topX = panelMonitor.x;
@@ -1063,7 +1092,9 @@ export default class Openbar extends Extension {
     // Connect multiple signals to ensure detecting background-change in all Gnome versions
     connectPrimaryBGChanged() {
         const pMonitorIdx = Main.layoutManager.primaryIndex;
-        this._connections.connect(Main.layoutManager._bgManagers[pMonitorIdx], 'changed', this.updateBguri.bind(this));
+        const bgManager = Main.layoutManager._bgManagers?.[pMonitorIdx];
+        if(bgManager)
+            this._connections.connect(bgManager, 'changed', this.updateBguri.bind(this));
         this._connections.connect(this._bgSettings, 'changed::picture-uri', this.updateBguri.bind(this));
         this._connections.connect(this._bgSettings, 'changed::picture-uri-dark', this.updateBguri.bind(this));
         this._connections.connect(this._intSettings, 'changed::color-scheme', this.updatePanelStyle.bind(this), 'color-scheme');
@@ -1208,16 +1239,16 @@ export default class Openbar extends Extension {
 
                 // Connect signals for hover
                 widget.connect('enter-event', (actor, event) => {
-                    btn.child.add_style_pseudo_class('hover');
+                    btn?.child.add_style_pseudo_class('hover');
                     return Clutter.EVENT_PROPAGATE;
                 });
                 widget.connect('leave-event', (actor, event) => {
-                    btn.child.remove_style_pseudo_class('hover');
+                    btn?.child.remove_style_pseudo_class('hover');
                     return Clutter.EVENT_PROPAGATE;
                 });
                 // Connect signals for captured-event
                 widget.connect('captured-event', (actor, event) => {
-                    btn.child.event(event, false);
+                    btn?.child.event(event, false);
                     return Clutter.EVENT_PROPAGATE;
                 });
 
@@ -1410,8 +1441,30 @@ export default class Openbar extends Extension {
         this._settings.set_boolean('pause-reload', false);
 
         let panelMonitor = this.getPanelMonitor()[0];
-        this._settings.set_int('monitor-height', panelMonitor.height);
-        this._settings.set_int('monitor-width', panelMonitor.width);
+        if(panelMonitor) {
+            this._settings.set_int('monitor-height', panelMonitor.height);
+            this._settings.set_int('monitor-width', panelMonitor.width);
+        }
+
+        // OpenBar runtime directory (must be initialized before settings signals or onModeChange trigger reloadStyle)
+        const userRunDir = GLib.get_user_runtime_dir();
+        this.obarRunDir = Gio.File.new_for_path(`${userRunDir}/io.github.neuromorph.openbar`);
+        this.obarAssetsDir = Gio.File.new_for_path(`${this.obarRunDir.get_path()}/assets`);
+        if(!this.obarAssetsDir.query_exists(null)) {
+            try {
+                this.obarAssetsDir.make_directory_with_parents(null);
+            }
+            catch(e) {
+                console.error('Error creating OpenBar runtime/assets directory: ' + e);
+            }
+        }
+        const assetsSrcDir = Gio.File.new_for_path(`${this.path}/media/assets`);
+        const iter = assetsSrcDir.enumerate_children('standard::name', Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
+        for(const fileInfo of iter) {
+            let srcFile = Gio.File.new_for_path(`${assetsSrcDir.get_path()}/${fileInfo.get_name()}`);
+            let dstFile = Gio.File.new_for_path(`${this.obarAssetsDir.get_path()}/${fileInfo.get_name()}`);
+            srcFile.copy_async(dstFile, Gio.FileCopyFlags.OVERWRITE | Gio.FileCopyFlags.TARGET_DEFAULT_PERMS, GLib.PRIORITY_DEFAULT, null, null);
+        }
 
         // Connect to the settings changes
         this._settings.connect('changed', (settings, key) => {
@@ -1499,28 +1552,6 @@ export default class Openbar extends Extension {
             }
         );
 
-        // OpenBar runtime directory
-        const userRunDir = GLib.get_user_runtime_dir();
-        this.obarRunDir = Gio.File.new_for_path(`${userRunDir}/io.github.neuromorph.openbar`);
-        this.obarAssetsDir = Gio.File.new_for_path(`${this.obarRunDir.get_path()}/assets`);
-        // Create dirs if missing
-        if(!this.obarAssetsDir.query_exists(null)) {
-            try {
-                this.obarAssetsDir.make_directory_with_parents(null);
-            }
-            catch(e) {
-                console.error('Error creating OpenBar runtime/assets directory: ' + e);
-            }
-        }
-        // Copy static assets (SVGs) to runtime dir
-        const assetsSrcDir = Gio.File.new_for_path(`${this.path}/media/assets`);
-        const iter = assetsSrcDir.enumerate_children('standard::name', Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
-        for(const fileInfo of iter) {
-            let srcFile = Gio.File.new_for_path(`${assetsSrcDir.get_path()}/${fileInfo.get_name()}`);
-            let dstFile = Gio.File.new_for_path(`${this.obarAssetsDir.get_path()}/${fileInfo.get_name()}`);
-            srcFile.copy_async(dstFile, Gio.FileCopyFlags.OVERWRITE | Gio.FileCopyFlags.TARGET_DEFAULT_PERMS, GLib.PRIORITY_DEFAULT, null, null);
-        }
-
         // Add 'openbar' class to top panel and panelBox
         panel.add_style_class_name('openbar');
         Main.layoutManager.panelBox.add_style_class_name('openbar');
@@ -1577,39 +1608,39 @@ export default class Openbar extends Extension {
 
         this.disconnectWindowSignals();
 
-        if(this.calendarTimeoutId > 0) {
+        if(this.calendarTimeoutId) {
             clearTimeout(this.calendarTimeoutId);
             this.calendarTimeoutId = null;
         }
-        if(this.updatingBguriId > 0) {
+        if(this.updatingBguriId) {
             clearTimeout(this.updatingBguriId);
             this.updatingBguriId = null;
         }
-        if(this.updateBguriId > 0) {
+        if(this.updateBguriId) {
             clearTimeout(this.updateBguriId);
             this.updateBguriId = null;
         }
-        if(this.bgMgrTimeOutId > 0) {
+        if(this.bgMgrTimeOutId) {
             clearTimeout(this.bgMgrTimeOutId);
             this.bgMgrTimeOutId = null;
         }
-        if(this.onFullScrTimeoutId > 0) {
+        if(this.onFullScrTimeoutId) {
             clearTimeout(this.onFullScrTimeoutId);
             this.onFullScrTimeoutId = null;
         }
-        if(this.postStartupId > 0) {
+        if(this.postStartupId) {
             clearTimeout(this.postStartupId);
             this.postStartupId = null;
         }
-        if(this.enableStyleTimeoutId > 0) {
+        if(this.enableStyleTimeoutId) {
             clearTimeout(this.enableStyleTimeoutId);
             this.enableStyleTimeoutId = null;
         }
-        if(this.fittsEnableTimeoutId > 0) {
+        if(this.fittsEnableTimeoutId) {
             clearTimeout(this.fittsEnableTimeoutId);
             this.fittsEnableTimeoutId = null;
         }
-        if(this.fittsCornerTimeoutId > 0) {
+        if(this.fittsCornerTimeoutId) {
             clearTimeout(this.fittsCornerTimeoutId);
             this.fittsCornerTimeoutId = null;
         }
