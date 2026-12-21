@@ -2494,15 +2494,21 @@ function getStylesheet(obar, Me) {
             ${openmenuClass}.message:hover .event-time, ${openmenuClass}.message:focus .event-time {
                 color: rgba(${smhfgred},${smhfggreen},${smhfgblue},1) !important;
             }
-            ${openmenuClass}.message .button, ${openmenuClass}.message .message-close-button, ${openmenuClass}.message .message-expand-button {
+            ${openmenuClass}.message .button, ${openmenuClass}.message .notification-button, ${openmenuClass}.message .message-close-button, ${openmenuClass}.message .message-expand-button,
+            ${openmenuClass}.message-notification-group .message-collapse-button {
                 color: rgba(${smfgred},${smfggreen},${smfgblue},${mfgAlpha}) !important;
                 background-color: ${smbg} !important;
             }
             ${openmenuClass}.message .button:hover, ${openmenuClass}.message .button:focus,
+            ${openmenuClass}.message .notification-button:hover, ${openmenuClass}.message .notification-button:focus,
             ${openmenuClass}.message .message-close-button:hover, ${openmenuClass}.message .message-close-button:focus,
-            ${openmenuClass}.message .message-expand-button:hover, ${openmenuClass}.message .message-expand-button:focus {
+            ${openmenuClass}.message .message-expand-button:hover, ${openmenuClass}.message .message-expand-button:focus,
+            ${openmenuClass}.message-notification-group .message-collapse-button:hover, ${openmenuClass}.message-notification-group .message-collapse-button:focus {
                 color: rgba(${mfgred},${mfggreen},${mfgblue},1) !important;
                 background-color: rgba(${mbgred},${mbggreen},${mbgblue},${mbgAlpha}) !important;
+            }
+            ${openmenuClass}.message-notification-group .message-group-title {
+                color: rgba(${mfgred},${mfggreen},${mfgblue},${mfgAlpha}) !important;
             }
             ${openmenuClass}.message .message-media-control {
                 color: rgba(${smfgred},${smfggreen},${smfgblue},${mfgAlpha}) !important;
@@ -3855,6 +3861,8 @@ async function writeGtkCss(obar) {
 }
 
 export async function reloadStyle(obar, Me) {
+    if(!obar._settings || obar.disabling)
+        return;
     const importExport = obar._settings.get_boolean('import-export');
     const pauseStyleReload = obar._settings.get_boolean('pause-reload');
     if(importExport || pauseStyleReload)
@@ -3868,6 +3876,9 @@ export async function reloadStyle(obar, Me) {
     catch(e) {
         console.log("Failed to reload stylesheet: ", e);
     }
+
+    if(!obar._settings || obar.disabling)
+        return;
 
     // Cause stylesheet to reload by toggling 'reloadstyle'
     let reloadstyle = obar._settings.get_boolean('reloadstyle');
